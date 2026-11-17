@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Punto per Punto</title>
+<style>
+  :root { --bg: #000; --fg: #ccc; --acc: #ffcc00; --panel: #1b1b1b; --line: #555; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 13px/1.4 system-ui, sans-serif; overflow: hidden; }
+  #wrap { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+  #screen { position: relative; touch-action: none; user-select: none; }
+  #screen canvas { display: block; image-rendering: pixelated; }
+  #stage { width: 100%; height: 100%; background: #000; }
+  #start { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; cursor: pointer;
+    color: var(--acc); font-size: 20px; letter-spacing: .1em; background: #000; border: 0; width: 100%; }
+  #hud { position: fixed; left: 8px; top: 8px; font: 12px/1.3 ui-monospace, monospace; color: #8f8; background: rgba(0,0,0,.6);
+    padding: 4px 6px; border-radius: 3px; display: none; white-space: pre; pointer-events: none; z-index: 10; max-width: 60vw; }
+  body.debug #hud { display: block; }
+  .pxp-alert { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); min-width: 240px; max-width: 80%;
+    background: #c0c0c0; color: #000; border: 2px outset #fff; padding: 14px 16px 12px; font: 13px/1.35 Tahoma, "MS Sans Serif", sans-serif;
+    box-shadow: 4px 4px 0 rgba(0,0,0,.5); z-index: 5; text-align: center; }
+  .pxp-alert p { margin: 0 0 12px; white-space: pre-wrap; text-align: left; }
+  .pxp-alert button, .pxp-quit button { font: inherit; padding: 3px 22px; background: #c0c0c0; border: 2px outset #fff; cursor: pointer; }
+  .pxp-alert button:focus-visible, .pxp-quit button:focus-visible { outline: 1px dotted #000; outline-offset: -5px; }
+  .pxp-quit { position: absolute; inset: 0; background: #000; color: var(--acc); display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 16px; z-index: 6; font-size: 16px; }
+</style>
+</head>
+<body>
+<div id="wrap"><div id="screen"><canvas id="stage" width="640" height="480" aria-label="Punto per Punto"></canvas></div></div>
+<button id="start" type="button">CLICCA PER INIZIARE</button>
+<div id="hud" aria-live="off"></div>
+<script type="module">
+import { Player } from "./engine/player.js";
+import { UI } from "./engine/ui.js";
+
+const q = new URLSearchParams(location.search);
+const debug = q.has("debug") || q.has("still");
+if (debug) document.body.classList.add("debug");
+const screen = document.getElementById("screen");
+const canvas = document.getElementById("stage");
+const hud = document.getElementById("hud");
+
+// integer scaling when possible, keeps the 4:3 pixel look
+let scale = 1;
+function fit() {
+  const s = Math.min(innerWidth / 640, innerHeight / 480);
+  scale = s >= 1 ? Math.floor(s) : s;
+  screen.style.width = `${640 * scale}px`;
+  screen.style.height = `${480 * scale}px`;
+}
+addEventListener("resize", fit);
+fit();
+
+const errors = [];
+const player = new Player(canvas, {
+  container: screen,
+  ui: new UI(screen),
+  onTick: p => { if (debug) p.opts.onFrame(p); },
+  onFrame: p => {
+    if (!debug) return;
+    const lbl = p.movie.labels.filter(l => l.frame <= p.frame).pop();
+    hud.textContent = `${p.movie.name}  frame ${p.frame}/${p.states.length}  ${lbl ? "@" + lbl.label : ""}  ${p.fps}fps  render ${(p.renderMs || 0).toFixed(1)}ms` +
+      `${p.waitCue ? "  wait cue ch" + p.waitCue.channel : ""}${p.paused ? "  [pausa]" : ""}${p.vm.busy ? "  [lingo]" : ""}` +
+      [...p.windows.openList()].map(w => `\nwindow ${w.name}: ${w.player && w.player.movie ? w.player.movie.name + " f" + w.player.frame : "loading"}`).join("") +
+      [...p.videos.entries()].map(([k, v]) => `\nvideo ch${k} ${v.ready ? "ready" : "loading"} ${v.done ? "done" : ""} frame ${v.next}`).join("") +
+      `\nmouse ${p.input.x},${p.input.y} rolled ${p.rolled} under ${p.spriteAt(p.input.x, p.input.y)} vmQueue ${p.vm.queue.length} busy ${p.vm.busy}\ns41 ${JSON.stringify(p.sprite && p.channels > 40 ? p.sprite(41) : null)} pup ${p.puppets ? [...p.puppets].join(",") : ""}\n${(p.vm.trace || []).filter(t => !/^(exitFrame|enterFrame|prepareFrame|idle)/.test(t)).slice(-8).join("  ")}` +
+      (errors.length ? `\nERRORI:\n${errors.slice(-6).join("\n")}` : "");
+  },
+});
+player.vm.onError = msg => errors.push(msg);
+if (debug) player.vm.trace = [];
+window.player = player; // console access while debugging
+addEventListener("error", e => errors.push(`${e.message} @${(e.filename || "").split("/").pop()}:${e.lineno}`));
+addEventListener("unhandledrejection", e => errors.push(`promise: ${e.reason && (e.reason.stack || e.reason.message || e.reason)}`));
+
+// pointer -> stage coordinates
+const toStage = e => {
+  const r = canvas.getBoundingClientRect();
+  return [(e.clientX - r.left) * 640 / r.width, (e.clientY - r.top) * 480 / r.height];
+};
+screen.addEventListener("pointermove", e => player.pointer("move", ...toStage(e)));
+screen.addEventListener("pointerdown", e => { player.pointer("move", ...toStage(e)); player.pointer("down", ...toStage(e)); });
+screen.addEventListener("pointerup", e => player.pointer("up", ...toStage(e)));
+screen.addEventListener("pointerleave", () => player.pointer("move", -1, -1));
+addEventListener("keydown", e => {
+  if (debug && e.code === "Space" && e.shiftKey) { player.paused = !player.paused; e.preventDefault(); return; }
+  if (debug && e.key === "ArrowRight" && e.shiftKey) { player.enterFrame(Math.min(player.frame + 1, player.states.length)); return; }
+  if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
+  player.key("down", e);
+  if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " ", "Backspace", "Tab"].includes(e.key)) e.preventDefault();
+});
+addEventListener("keyup", e => player.key("up", e));
+
+const movie = q.get("movie") || "sigla";
+const frame = q.get("frame") ? (isNaN(+q.get("frame")) ? q.get("frame") : +q.get("frame")) : 1;
+
+async function boot() {
+  await player.init();
+  const btn = document.getElementById("start");
+  if (q.has("still")) {
+    // verification mode: render one frame, no playback, no audio
+    btn.remove();
+    player.paused = true;
+    await player.loadMovie(movie, frame);
+    document.title = "ready";
+    return;
+  }
+  const go = async () => {
+    btn.remove();
+    player.sound.unlock();
+    await player.loadMovie(movie, frame);
+    player.start();
+    // testing: scripted input, e.g. actions=click:320,280@3000;move:100,100@4000;key:65@5000
+    for (const a of (q.get("actions") || "").split(";").filter(Boolean)) {
+      const [, type, args, at] = /^(\w+):([^@]*)@(\d+)$/.exec(a) || [];
+      if (!type) continue;
+      setTimeout(() => {
+        const [x, y] = args.split(",").map(Number);
+        if (type === "click") { player.pointer("move", x, y); player.pointer("down", x, y); setTimeout(() => player.pointer("up", x, y), 80); }
+        else if (type === "move") player.pointer("move", x, y);
+        else if (type === "key") { const e = { keyCode: x, key: String.fromCharCode(x) }; player.key("down", e); setTimeout(() => player.key("up", e), 80); }
+      }, +at);
+    }
+  };
+  if (q.has("autoplay")) return go(); // testing: no click (audio needs a browser flag or a later gesture)
+  btn.addEventListener("click", go, { once: true });
+}
+
+boot().catch(e => { document.body.classList.add("debug"); hud.textContent = "Errore: " + e.message; console.error(e); });
+</script>
+</body>
+</html>

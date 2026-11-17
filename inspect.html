@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Punto per Punto – ispezione contenuti</title>
+<style>
+  :root { --bg:#111; --fg:#ddd; --mut:#888; --card:#1c1c1c; --line:#333; --acc:#ffcc00; --chk:#2a2a2a; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.4 system-ui, sans-serif; background:var(--bg); color:var(--fg); }
+  header { position:sticky; top:0; z-index:2; display:flex; gap:12px; align-items:center; flex-wrap:wrap; padding:10px 16px; background:#000; border-bottom:1px solid var(--line); }
+  header h1 { font-size:16px; margin:0; color:var(--acc); }
+  select, input { background:var(--card); color:var(--fg); border:1px solid var(--line); padding:5px 8px; border-radius:4px; }
+  main { padding:16px; }
+  .meta { color:var(--mut); margin-bottom:12px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:10px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:6px; padding:8px; overflow:hidden; }
+  .card h3 { margin:0 0 6px; font-size:12px; font-weight:600; word-break:break-all; }
+  .card .t { color:var(--acc); font-size:11px; text-transform:uppercase; }
+  .card .img { display:flex; align-items:center; justify-content:center; min-height:80px; max-height:180px; overflow:hidden;
+    background-image:linear-gradient(45deg,var(--chk) 25%,transparent 25%,transparent 75%,var(--chk) 75%),linear-gradient(45deg,var(--chk) 25%,transparent 25%,transparent 75%,var(--chk) 75%);
+    background-size:16px 16px; background-position:0 0,8px 8px; }
+  .card img { max-width:100%; max-height:180px; image-rendering:pixelated; }
+  .card pre { margin:6px 0 0; white-space:pre-wrap; font-size:11px; max-height:140px; overflow:auto; color:#bbb; }
+  .card audio { width:100%; margin-top:6px; }
+  .small { font-size:11px; color:var(--mut); }
+  .warn { color:#ff7a59; }
+  table { border-collapse:collapse; font-size:12px; }
+  td, th { border:1px solid var(--line); padding:3px 6px; text-align:left; }
+  @media (max-width:500px) { .grid { grid-template-columns:1fr 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Punto per Punto · contenuti estratti</h1>
+  <select id="movie" aria-label="Filmato"></select>
+  <select id="type" aria-label="Tipo membro"><option value="">tutti i tipi</option></select>
+  <input id="q" placeholder="cerca nome o testo" aria-label="Cerca">
+</header>
+<main>
+  <div class="meta" id="meta"></div>
+  <div class="grid" id="grid"></div>
+</main>
+<script>
+// Movies are listed from the extractor output folders.
+const MOVIES = ["avanti","black","bomba","brain","bugs","caselle","codezone","credits","dark","detectid","email","eye","form","gioco","goodbad1","goodbad2","goodbad3","handle","help","high","how","lettere","loadcred","loadgame","main","menu","meteor","points","q_autoit","q_cineit","q_gameit","q_infoit","q_inteit","quit","quiz","rambam","savegame","score","script","select","sigla","slot","sound","storm","theend","trasher","tunnel","v1","virus1","virus2","virus3","x","xxx","zoo"];
+const $ = s => document.querySelector(s);
+let cur = null;
+
+for (const m of MOVIES) $("#movie").add(new Option(m, m));
+let saved = null;
+try { saved = localStorage.getItem("inspect.movie"); } catch (e) {}
+if (saved && MOVIES.includes(saved)) $("#movie").value = saved;
+
+async function load(name) {
+  try { localStorage.setItem("inspect.movie", name); } catch (e) {}
+  const res = await fetch(`game/${name}/movie.json`);
+  cur = await res.json();
+  cur._name = name;
+  const types = [...new Set(Object.values(cur.members).map(m => m.type))].sort();
+  $("#type").innerHTML = '<option value="">tutti i tipi</option>' + types.map(t => `<option>${t}</option>`).join("");
+  const st = cur.kind === "movie" && cur.stage ? `stage ${cur.stage.width}×${cur.stage.height}, ${cur.stage.frameRate} fps · ` : "";
+  const fr = cur.score ? `${cur.score.frames.length} fotogrammi · ` : "";
+  const lb = cur.labels ? `etichette: ${cur.labels.map(l => `${l[1]}@${l[0]}`).join(", ")} · ` : "";
+  const casts = cur.castLibs.map(c => c.external ? `${c.num}:${c.external} (esterno)` : `${c.num}:${c.name || "interno"}`).join(", ");
+  $("#meta").textContent = `${cur.file} · ${st}${fr}${lb}cast: ${casts} · ${Object.keys(cur.members).length} membri`;
+  render();
+}
+
+function esc(s) { return String(s).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]); }
+
+function card(key, m) {
+  const base = `game/${cur._name}/`;
+  let body = "";
+  if (m.file && m.file.endsWith(".png")) body += `<div class="img"><img loading="lazy" src="${base}${m.file}" alt="${esc(m.name || key)}"></div>`;
+  if (m.file && m.file.endsWith(".wav")) body += `<audio controls preload="none" src="${base}${m.file}"></audio>`;
+  if (m.type === "bitmap") body += `<div class="small">${m.width}×${m.height} · ${m.bpp} bit · reg ${m.regX},${m.regY}${m.palette !== undefined ? " · pal " + m.palette : ""}</div>`;
+  if (m.type === "sound") body += `<div class="small">${m.rate} Hz · ${m.bits} bit · ${m.channels} ch · ${m.duration}s</div>`;
+  if (m.byteOrderNote) body += `<div class="small warn">${esc(m.byteOrderNote)}</div>`;
+  if (m.type === "filmloop") body += `<div class="small">${m.score ? m.score.frames.length : 0} fotogrammi · rect ${m.rect}</div>`;
+  if (m.type === "transition") body += `<div class="small">tipo ${m.transType} · ${m.duration} ms · chunk ${m.chunkSize}</div>`;
+  if (m.type === "shape") body += `<div class="small">${m.shapeType} · rect ${m.rect}</div>`;
+  if (m.type === "xtra") body += `<div class="small">${esc(m.xtra)} · ${esc(m.path || "")}</div>`;
+  if (m.text) body += `<pre>${esc(m.text)}</pre>`;
+  if (m.runs && m.runs.length) body += `<div class="small">${esc(m.runs.map(r => `${r.font} ${r.size}`).join(", "))}</div>`;
+  if (m.script) body += `<pre>${esc(m.script.handlers.map(h => `on ${h.name} ${h.args.join(", ")}`).join("\n"))}</pre>`;
+  if (m.scriptType) body += `<div class="small">script ${m.scriptType}</div>`;
+  if (m.error) body += `<div class="small warn">${esc(m.error)}</div>`;
+  return `<div class="card"><span class="t">${m.type}</span><h3>${key} ${esc(m.name || "")}</h3>${body}</div>`;
+}
+
+function render() {
+  const t = $("#type").value, q = $("#q").value.toLowerCase();
+  const out = [];
+  for (const [k, m] of Object.entries(cur.members)) {
+    if (t && m.type !== t) continue;
+    if (q && !((m.name || "").toLowerCase().includes(q) || (m.text || "").toLowerCase().includes(q))) continue;
+    out.push(card(k, m));
+  }
+  $("#grid").innerHTML = out.join("") || '<p class="small">Nessun membro.</p>';
+}
+
+$("#movie").onchange = e => load(e.target.value);
+$("#type").onchange = render;
+$("#q").oninput = render;
+load($("#movie").value);
+</script>
+</body>
+</html>
