@@ -346,7 +346,8 @@ export class Player {
 
   puppetSprite(n, on) {
     if (on && !this.puppets.has(n)) {
-      this.puppetBase[n] = this.sprite(n) || Object.assign({}, EMPTY_SPRITE);
+      this.puppetBase[n] = Object.assign({}, this.sprite(n) || EMPTY_SPRITE);
+      delete this.puppetBase[n].visible; // visibility is per channel (this.hidden), not part of the sprite
       this.overrides[n] = null;
       this.puppets.add(n);
     } else if (!on && this.puppets.has(n)) {
