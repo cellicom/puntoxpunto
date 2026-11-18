@@ -86,11 +86,13 @@ class Frame {
     this.args = args;
     this.locals = new Array(h.locals.length).fill(VOID);
     this.me = me;
-    this.player = player;
+    this.basePlayer = player;
     this.wantResult = wantResult;
     this.tells = [];
     this.then = null;
   }
+  /** Inside `tell window ...` every command addresses that window's movie. */
+  get player() { return this.tells.length ? this.tells[this.tells.length - 1] : this.basePlayer; }
 }
 
 export const SUSPEND = Symbol("suspend");
@@ -190,6 +192,7 @@ export class VM {
 
   run(task) {
     const t0 = performance.now();
+    let steps = 0;
     try {
       for (;;) {
         let f = task.frames[task.frames.length - 1];
@@ -200,7 +203,8 @@ export class VM {
         if (f.pc >= f.h.ins.length) { this.ret(task, VOID); continue; }
         const r = this.step(task, f);
         if (r === SUSPEND) return; // resumed by whoever suspended
-        if (r === "backjump" && performance.now() - t0 > 30) {
+        // long-running loop: yield by time, or by work done (the clock can stand still, e.g. virtual time)
+        if (r === "backjump" && (++steps > 20000 || performance.now() - t0 > 30)) {
           // long-running loop: give the browser a turn, then continue
           setTimeout(() => this.run(task), 0);
           return;
@@ -307,7 +311,11 @@ export class VM {
     const fn = this.lib.fns[lname];
     if (fn) return fn.call(this.lib, ctx, args);
     if (!this.warned) this.warned = new Set();
-    if (!this.warned.has(lname)) { this.warned.add(lname); console.warn(`Lingo: handler "${name}" not defined`); }
+    if (!this.warned.has(lname)) {
+      this.warned.add(lname);
+      console.warn(`Lingo: handler "${name}" not defined`);
+      if (this.onError) this.onError(`undefined handler "${name}" (${f.script.movieName})`);
+    }
     return VOID;
   }
 

@@ -56,6 +56,7 @@ function locate(s, type, first, last, delim) {
 }
 
 export class Lib {
+  static types = { LList, LPropList, Sym };
   constructor(vm) {
     this.vm = vm;
     this.itemDelimiter = ",";
@@ -150,9 +151,7 @@ export class Lib {
     const mv = player.movie;
     const lib = this.castLibNum(player, castLib);
     if (typeof id === "number") return new MemberRef(lib || 1, id);
-    const name = toStr(id);
-    const n = numberFromString(name);
-    if (typeof n === "number" && name.trim() !== "") return new MemberRef(lib || 1, n);
+    const name = toStr(id); // a string always names the member, even "2"
     const libs = lib ? [lib] : mv.castLibs.map((c, i) => i).filter(i => mv.castLibs[i]);
     for (const l of libs) {
       const m = mv.castLibs[l] && mv.castLibs[l].findByName(name);
@@ -176,10 +175,7 @@ export class Lib {
   // -------------------------------------------------------------- sprites
   spriteNum(v) { return v instanceof SpriteRef ? v.n : toNumber(v); }
 
-  spritesIntersect(f, a, b) {
-    const r1 = f.player.spriteBounds(this.spriteNum(a)), r2 = f.player.spriteBounds(this.spriteNum(b));
-    return r1 && r2 && r1[0] < r2[2] && r2[0] < r1[2] && r1[1] < r2[3] && r2[1] < r1[3];
-  }
+  spritesIntersect(f, a, b) { return f.player.spritesIntersect(this.spriteNum(a), this.spriteNum(b)); }
 
   spriteWithin(f, a, b) {
     const r1 = f.player.spriteBounds(this.spriteNum(a)), r2 = f.player.spriteBounds(this.spriteNum(b));
@@ -237,7 +233,7 @@ export class Lib {
       case "locH": patch.x = Math.round(num(v)); break;
       case "locV": patch.y = Math.round(num(v)); break;
       case "loc": if (v instanceof LPoint) { patch.x = Math.round(num(v.x)); patch.y = Math.round(num(v.y)); } break;
-      case "visible": patch.visible = truthy(v); break;
+      case "visible": player.setVisible(n, truthy(v)); return;
       case "ink": patch.ink = toNumber(v); break;
       case "blend": patch.blendPct = toNumber(v); break;
       case "foreColor": patch.fore = toNumber(v); break;
@@ -354,7 +350,7 @@ export class Lib {
   getMovieProp(f, name) {
     const p = f.player, k = name.toLowerCase(), inp = p.input;
     switch (k) {
-      case "frame": return p.frame;
+      case "frame": return p.pendingFrame ?? p.jumpFrame ?? p.frame; // go moves the playhead at once in Director
       case "framelabel": { const l = p.movie.labels.filter(x => x.frame === p.frame)[0]; return l ? l.label : 0; }
       case "moviename": return p.movie.name + ".dir";
       case "moviepath": return "C:\\punto\\data\\";
@@ -536,6 +532,8 @@ function makeBuiltins(L) {
       const n = toNumber(i);
       if (l instanceof LList) { while (l.items.length < n - 1) l.items.push(0); l.items[n - 1] = v; return VOID; }
       if (l instanceof LPropList) { l.vals[n - 1] = v; return VOID; }
+      if (l instanceof LPoint) { l[["x", "y"][n - 1]] = v; return VOID; }
+      if (l instanceof LRect) { l[["l", "t", "r", "b"][n - 1]] = v; return VOID; }
       throw new LingoError(`setAt on ${repr(l)}`);
     },
     append: (ctx, [l, v]) => { if (l instanceof LList) l.items.push(v); return VOID; },
@@ -600,6 +598,13 @@ function makeBuiltins(L) {
     ilk: (ctx, [v]) => Sym.get(v instanceof LList ? "list" : v instanceof LPropList ? "propList" : typeof v === "number" ? "integer" : v instanceof LFloat ? "float" : typeof v === "string" ? "string" : v instanceof Sym ? "symbol" : v === VOID ? "void" : "object"),
     void: () => VOID,
     nothing: () => VOID,
+    // Lingo character constants compiled as calls
+    space: () => " ",
+    quote: () => '"',
+    tab: () => "\t",
+    enter: () => "\x03",
+    backspace: () => "\b",
+    empty: () => "",
     abs: (ctx, [v]) => v instanceof LFloat ? new LFloat(Math.abs(v.v)) : Math.abs(toNumber(v)),
     sqrt: (ctx, [v]) => new LFloat(Math.sqrt(num(v))),
     random: (ctx, [n]) => 1 + Math.floor(Math.random() * Math.max(1, toNumber(n))),
@@ -778,9 +783,12 @@ function makeBuiltins(L) {
     status: (ctx, [fo]) => (fo instanceof FileIO ? fo.err : 0),
     error: (ctx, [fo, code]) => (toNumber(code) === 0 ? "OK" : "File not found"),
     filename: (ctx, [fo]) => (fo instanceof FileIO ? fo.name : ""),
-    delete: (ctx, [fo]) => { if (fo instanceof FileIO) { storeDel(fileKey(fo.name)); fo.data = null; } return VOID; },
-    fileexists: (ctx, [path]) => bool(storeGet(fileKey(path)) !== null),
-    deletefile: (ctx, [path]) => { storeDel(fileKey(path)); return 1; },
+    // FileIO delete removes the *currently open* file; after closeFile it only disposes the object
+    delete: (ctx, [fo]) => { if (fo instanceof FileIO && fo.data !== null) { storeDel(fileKey(fo.name)); fo.data = null; } return VOID; },
+    // FileXtra returns Mac-style error codes: 0 = noErr (the file exists / was deleted), -43 = fnfErr.
+    // The game opens its load window when FileExists(...) = 0, which only makes sense with this reading.
+    fileexists: (ctx, [path]) => (storeGet(fileKey(path)) !== null ? 0 : -43),
+    deletefile: (ctx, [path]) => { const had = storeGet(fileKey(path)) !== null; storeDel(fileKey(path)); return had ? 0 : -43; },
     displayopen: () => "",
     displaysave: () => "",
     setfiltermask: () => VOID,

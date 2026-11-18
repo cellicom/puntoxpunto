@@ -11,8 +11,11 @@
   #screen { position: relative; touch-action: none; user-select: none; }
   #screen canvas { display: block; image-rendering: pixelated; }
   #stage { width: 100%; height: 100%; background: #000; }
-  #start { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; cursor: pointer;
-    color: var(--acc); font-size: 20px; letter-spacing: .1em; background: #000; border: 0; width: 100%; }
+  #start { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: #000; z-index: 8; }
+  #start button { cursor: pointer; color: var(--acc); font: 20px/1.2 system-ui, sans-serif; letter-spacing: .1em; background: none;
+    border: 1px solid transparent; border-radius: 4px; padding: 10px 18px; }
+  #start button:hover, #start button:focus-visible { border-color: var(--acc); outline: none; }
+  #start button[data-mode="giochi"] { font-size: 15px; color: #9ab; }
   #hud { position: fixed; left: 8px; top: 8px; font: 12px/1.3 ui-monospace, monospace; color: #8f8; background: rgba(0,0,0,.6);
     padding: 4px 6px; border-radius: 3px; display: none; white-space: pre; pointer-events: none; z-index: 10; max-width: 60vw; }
   body.debug #hud { display: block; }
@@ -24,11 +27,17 @@
   .pxp-alert button:focus-visible, .pxp-quit button:focus-visible { outline: 1px dotted #000; outline-offset: -5px; }
   .pxp-quit { position: absolute; inset: 0; background: #000; color: var(--acc); display: flex; flex-direction: column;
     align-items: center; justify-content: center; gap: 16px; z-index: 6; font-size: 16px; }
+  .giochi { position: absolute; inset: 0; z-index: 4; background: rgba(0,0,0,.92); display: grid; align-content: center;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; padding: 16px; }
+  .giochi button { font: 600 13px/1.2 system-ui, sans-serif; color: var(--acc); background: #111; border: 1px solid #444;
+    border-radius: 4px; padding: 10px 6px; cursor: pointer; }
+  .giochi .home { grid-column: 1 / -1; justify-self: center; color: #9ab; padding: 10px 24px; }
+  .giochi button:hover, .giochi button:focus-visible { border-color: var(--acc); outline: none; background: #222; }
 </style>
 </head>
 <body>
 <div id="wrap"><div id="screen"><canvas id="stage" width="640" height="480" aria-label="Punto per Punto"></canvas></div></div>
-<button id="start" type="button">CLICCA PER INIZIARE</button>
+<div id="start"><button type="button" data-mode="gioco">CLICCA PER INIZIARE</button><button type="button" data-mode="giochi">SCEGLI MINIGIOCO</button></div>
 <div id="hud" aria-live="off"></div>
 <script type="module">
 import { Player } from "./engine/player.js";
@@ -41,11 +50,11 @@ const screen = document.getElementById("screen");
 const canvas = document.getElementById("stage");
 const hud = document.getElementById("hud");
 
-// integer scaling when possible, keeps the 4:3 pixel look
+// scale the 640x480 stage to the largest 4:3 box that fits the window
 let scale = 1;
 function fit() {
   const s = Math.min(innerWidth / 640, innerHeight / 480);
-  scale = s >= 1 ? Math.floor(s) : s;
+  scale = s; // fill the window (4:3 kept); pixels stay crisp via image-rendering: pixelated
   screen.style.width = `${640 * scale}px`;
   screen.style.height = `${480 * scale}px`;
 }
@@ -64,7 +73,7 @@ const player = new Player(canvas, {
       `${p.waitCue ? "  wait cue ch" + p.waitCue.channel : ""}${p.paused ? "  [pausa]" : ""}${p.vm.busy ? "  [lingo]" : ""}` +
       [...p.windows.openList()].map(w => `\nwindow ${w.name}: ${w.player && w.player.movie ? w.player.movie.name + " f" + w.player.frame : "loading"}`).join("") +
       [...p.videos.entries()].map(([k, v]) => `\nvideo ch${k} ${v.ready ? "ready" : "loading"} ${v.done ? "done" : ""} frame ${v.next}`).join("") +
-      `\nmouse ${p.input.x},${p.input.y} rolled ${p.rolled} under ${p.spriteAt(p.input.x, p.input.y)} vmQueue ${p.vm.queue.length} busy ${p.vm.busy}\ns41 ${JSON.stringify(p.sprite && p.channels > 40 ? p.sprite(41) : null)} pup ${p.puppets ? [...p.puppets].join(",") : ""}\n${(p.vm.trace || []).filter(t => !/^(exitFrame|enterFrame|prepareFrame|idle)/.test(t)).slice(-8).join("  ")}` +
+      `\nmouse ${p.input.x},${p.input.y} rolled ${p.rolled} under ${p.spriteAt(p.input.x, p.input.y)} vmQueue ${p.vm.queue.length} busy ${p.vm.busy}\n${(p.vm.trace || []).filter(t => !/^(exitFrame|enterFrame|prepareFrame|idle)/.test(t)).slice(-8).join("  ")}` +
       (errors.length ? `\nERRORI:\n${errors.slice(-6).join("\n")}` : "");
   },
 });
@@ -83,6 +92,7 @@ screen.addEventListener("pointermove", e => player.pointer("move", ...toStage(e)
 screen.addEventListener("pointerdown", e => { player.pointer("move", ...toStage(e)); player.pointer("down", ...toStage(e)); });
 screen.addEventListener("pointerup", e => player.pointer("up", ...toStage(e)));
 screen.addEventListener("pointerleave", () => player.pointer("move", -1, -1));
+screen.addEventListener("wheel", e => { if (player.scrollText(...toStage(e), Math.sign(e.deltaY) * 40)) e.preventDefault(); }, { passive: false });
 addEventListener("keydown", e => {
   if (debug && e.code === "Space" && e.shiftKey) { player.paused = !player.paused; e.preventDefault(); return; }
   if (debug && e.key === "ArrowRight" && e.shiftKey) { player.enterFrame(Math.min(player.frame + 1, player.states.length)); return; }
@@ -92,7 +102,57 @@ addEventListener("keydown", e => {
 });
 addEventListener("keyup", e => player.key("up", e));
 
-const movie = q.get("movie") || "sigla";
+// Start a 1-player game state with the menu's own initvars, then go to a movie (tests, minigame picker).
+async function jumpTo(name) {
+  const init = player.vm.movieHandler(player, "initvars");
+  if (init) await player.vm.callHandler(player, init, []);
+  const { LList } = player.vm.lib.constructor.types;
+  const L = (...a) => new LList(a);
+  const g = { gnumplayers: 1, gplayer: 1, gnames: L("PROVA"), gcolors: L("b"), gpoints: L(0), gcredits: L(150), gturno: L(0), gendplayer: L(0), gcurrcolor: "b" };
+  for (const [k, v] of Object.entries(g)) player.vm.setGlobal(k, v);
+  player.goLingo(1, name + ".dir");
+}
+
+// ?giochi: pick a single minigame to play it without a whole game
+const GIOCHI = [["black", "Black Out"], ["bomba", "Bomba"], ["brain", "Brain Storm"], ["bugs", "Bug Killer"], ["dark", "The Dark Site"],
+  ["eye", "Eyeinvader"], ["goodbad1", "Good & Bad 1"], ["goodbad2", "Good & Bad 2"], ["goodbad3", "Good & Bad 3"], ["handle", "Handle with Care"],
+  ["meteor", "Meteors Interceptor"], ["slot", "Slot"], ["storm", "Magnetic Storm"], ["trasher", "Trasher"], ["v1", "Underhand"],
+  ["virus1", "Virus Troopers"], ["virus2", "Virus Troopers 2"], ["virus3", "Virus Troopers 3"], ["x", "X"], ["xxx", "Warning: Hot"],
+  ["zoo", "Tama Bone"], ["email", "Quiz (e-mail)"], ["tunnel", "Tunnel"]];
+let chosen = null; // minigame picked from the list; leaving it brings the list back
+function pickGame() {
+  chosen = null;
+  player.paused = true;
+  player.stopMedia();
+  const box = document.createElement("nav");
+  box.className = "giochi";
+  box.setAttribute("aria-label", "Scegli un minigioco");
+  for (const [id, title] of GIOCHI) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = title;
+    b.addEventListener("click", async () => {
+      box.remove();
+      await player.loadMovie("menu"); // fresh game state from the menu's initvars
+      player.sound.stopAll();
+      chosen = id;
+      player.paused = false;
+      jumpTo(id);
+    });
+    box.appendChild(b);
+  }
+  const home = document.createElement("button");
+  home.type = "button";
+  home.className = "home";
+  home.textContent = "Torna alla homepage";
+  home.addEventListener("click", () => { location.href = location.pathname; });
+  box.appendChild(home);
+  screen.appendChild(box);
+  box.querySelector("button").focus();
+}
+
+let pickerMode = q.has("giochi");
+const movie = () => q.get("movie") || (pickerMode ? "menu" : "sigla");
 const frame = q.get("frame") ? (isNaN(+q.get("frame")) ? q.get("frame") : +q.get("frame")) : 1;
 
 async function boot() {
@@ -102,15 +162,43 @@ async function boot() {
     // verification mode: render one frame, no playback, no audio
     btn.remove();
     player.paused = true;
-    await player.loadMovie(movie, frame);
+    await player.loadMovie(movie(), frame);
     document.title = "ready";
     return;
   }
   const go = async () => {
     btn.remove();
     player.sound.unlock();
-    await player.loadMovie(movie, frame);
+    if (pickerMode) {
+      player.opts.onGoMovie = name => {
+        if (!chosen || name === chosen) return false;
+        pickGame(); // the minigame is over (it went on to the score/board): back to the list
+        return true;
+      };
+    }
+    await player.loadMovie(movie(), frame);
     player.start();
+    if (pickerMode) pickGame();
+    // debugging only: probe=<ms>:<js expression>, result shown in the HUD
+    if (debug && q.get("probe")) {
+      const [, ms, code] = /^(\d+):(.*)$/s.exec(q.get("probe")) || [];
+      if (code) setTimeout(() => { try { errors.push("probe: " + JSON.stringify(Function("p", `return (${code})`)(player)).slice(0, 400)); } catch (e) { errors.push("probe error: " + e.message); } }, +ms);
+    }
+    // testing: jump=<movie> starts a 1-player game state from the menu and goes to that movie;
+    // log=1 mirrors errors and position into pre#log (read with chrome --dump-dom)
+    if (q.get("jump")) setTimeout(() => jumpTo(q.get("jump")), 2500);
+    if (q.get("log")) {
+      const pre = document.createElement("pre"); pre.id = "log"; document.body.appendChild(pre);
+      setInterval(() => { pre.textContent = `AT ${player.movie && player.movie.name} f${player.frame} win:${player.windows.openList().map(w => w.name)}\n` + errors.join("\n"); }, 500);
+    }
+    // testing: monkey=1 random clicks/keys after the jump, to exercise game code
+    if (q.get("monkey")) setTimeout(() => setInterval(() => {
+      const x = Math.random() * 640, y = Math.random() * 480;
+      player.pointer("move", x, y); player.pointer("down", x, y); setTimeout(() => player.pointer("up", x, y), 60);
+      const k = [37, 38, 39, 40, 32, 13, 65, 83, 17][Math.floor(Math.random() * 9)];
+      const e = { keyCode: k, key: k === 13 ? "Enter" : k === 32 ? " " : String.fromCharCode(k) };
+      player.key("down", e); setTimeout(() => player.key("up", e), 250);
+    }, 300), 6000);
     // testing: scripted input, e.g. actions=click:320,280@3000;move:100,100@4000;key:65@5000
     for (const a of (q.get("actions") || "").split(";").filter(Boolean)) {
       const [, type, args, at] = /^(\w+):([^@]*)@(\d+)$/.exec(a) || [];
@@ -119,12 +207,19 @@ async function boot() {
         const [x, y] = args.split(",").map(Number);
         if (type === "click") { player.pointer("move", x, y); player.pointer("down", x, y); setTimeout(() => player.pointer("up", x, y), 80); }
         else if (type === "move") player.pointer("move", x, y);
+        else if (type === "goto") player.goLingo(1, args + ".dir");
+        else if (type === "hold") { const e = { keyCode: x, key: String.fromCharCode(x) }; player.key("down", e); setTimeout(() => player.key("up", e), y || 500); }
         else if (type === "key") { const e = { keyCode: x, key: String.fromCharCode(x) }; player.key("down", e); setTimeout(() => player.key("up", e), 80); }
       }, +at);
     }
   };
   if (q.has("autoplay")) return go(); // testing: no click (audio needs a browser flag or a later gesture)
-  btn.addEventListener("click", go, { once: true });
+  btn.addEventListener("click", e => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    pickerMode = b.dataset.mode === "giochi";
+    go();
+  });
 }
 
 boot().catch(e => { document.body.classList.add("debug"); hud.textContent = "Errore: " + e.message; console.error(e); });

@@ -26,10 +26,17 @@ export function cssFont(name) {
   return FONT_MAP[(name || "").toLowerCase()] || `'${name}', Arial, sans-serif`;
 }
 
+/** Filmloop sub-sprites with "same cast" (lib 0) mean cast 1 *of the file the filmloop is stored in*:
+ *  the movie's first cast for internal casts, the external cast itself for an external cast file. */
+const filmLib = (m, env) => (m.cast.data === env.movie.data ? 1 : m.cast.num);
+
+/** Rich text with a scrolling box (spec byte 16-17 = 0x0001); only the help text uses it. */
+export const isScrollText = m => m.type === "richtext" && (m.specRaw || "").slice(32, 36) === "0001";
+
 /** Stage-space bounds [l, t, r, b] of a top-level sprite record (same geometry as drawSprite). */
-export function spriteRect(movie, s, videoSize = 320) {
+export function spriteRect(movie, s, videoSize = 320, selfLib = 0) {
   if (!s || !s.member || !s.member[1]) return null;
-  const m = movie.member(s.member[0], s.member[1]);
+  const m = movie.member(s.member[0] || selfLib, s.member[1]);
   if (!m) return null;
   switch (m.type) {
     case "bitmap": {
@@ -37,10 +44,7 @@ export function spriteRect(movie, s, videoSize = 320) {
       const l = s.x - m.regX * (w / m.width), t = s.y - m.regY * (h / m.height);
       return [Math.round(l), Math.round(t), Math.round(l + w), Math.round(t + h)];
     }
-    case "richtext": {
-      const w = s.stretch && s.w ? s.w : m.width, h = s.stretch && s.h ? s.h : m.height;
-      return [s.x, s.y, s.x + w, s.y + h];
-    }
+    case "richtext": return [s.x, s.y, s.x + Math.max(m.width, s.w || 0), s.y + Math.max(m.height <= (s.h || 0) ? m.height : 0, s.h || m.height)]; // the sprite box
     case "text": case "button": {
       const w = m.rect && m.rect[2] > m.rect[0] ? m.rect[2] - m.rect[0] : s.w;
       const h = m.rect && m.rect[3] > m.rect[1] ? m.rect[3] - m.rect[1] : s.h;
@@ -184,11 +188,11 @@ export class Stage {
    * Draw a list of sprite records. env: { movie, palette, video(channel) -> canvas|null,
    * filmloop(channel, member) -> sub-frame sprite list }. xf = [scaleX, scaleY, offX, offY].
    */
-  drawSprites(sprites, env, xf = [1, 1, 0, 0], path = "") {
+  drawSprites(sprites, env, xf = [1, 1, 0, 0], path = "", selfLib = 0) {
     for (let ch = 1; ch < sprites.length; ch++) {
       const s = sprites[ch];
       if (!s || !s.member || !s.member[1] || s.visible === false) continue;
-      const m = env.movie.member(s.member[0], s.member[1]);
+      const m = env.movie.member(s.member[0] || selfLib, s.member[1]); // lib 0 = filmloop's own cast
       if (!m) continue;
       this.drawSprite(s, m, env, xf, `${path}${ch}`);
     }
@@ -214,7 +218,22 @@ export class Stage {
       case "richtext": {
         if (!m.image) return;
         const v = this.richVariant(m, s, env.palette);
-        this.blit(v, ox + s.x * kx, oy + s.y * ky, (s.stretch && s.w ? s.w : m.width) * kx, (s.stretch && s.h ? s.h : m.height) * ky, blendAlpha);
+        // rich text is never scaled: the sprite rect is just its box; taller text scrolls inside it
+        const bh = s.h || m.height;
+        if (!isScrollText(m) || m.height <= bh) { this.blit(v, ox + s.x * kx, oy + s.y * ky, m.width * kx, m.height * ky, blendAlpha); break; }
+        const top = Math.max(0, Math.min(m.scrollTop || 0, m.height - bh));
+        const x = ox + s.x * kx, y = oy + s.y * ky, ctx = this.ctx;
+        ctx.globalAlpha = blendAlpha;
+        ctx.globalCompositeOperation = v.op;
+        ctx.drawImage(v.canvas, 0, top, m.width, bh, x, y, m.width * kx, bh * ky);
+        ctx.globalAlpha = 1;
+        ctx.globalCompositeOperation = "source-over";
+        // scrollbar in the space right of the text (the sprite box is wider than the text)
+        const bx = x + (s.w || m.width + 16) * kx - 14 * kx, bw = 12 * kx;
+        ctx.fillStyle = "rgba(255,255,255,0.15)";
+        ctx.fillRect(bx, y, bw, bh * ky);
+        ctx.fillStyle = "rgba(255,255,255,0.55)";
+        ctx.fillRect(bx, y + (top / m.height) * bh * ky, bw, (bh / m.height) * bh * ky);
         break;
       }
       case "text": case "button": {
@@ -232,7 +251,7 @@ export class Stage {
         // filmloop reg point = centre of its rect; sub-sprites use the original stage coordinates
         const left = s.x - (fw / 2) * sx, top = s.y - (fh / 2) * sy;
         const nx = [kx * sx, ky * sy, ox + (left - l * sx) * kx, oy + (top - t * sy) * ky];
-        this.drawSprites(sub, env, nx, chPath + ".");
+        this.drawSprites(sub, env, nx, chPath + ".", filmLib(m, env));
         break;
       }
       case "xtra": {
@@ -331,7 +350,7 @@ export class Stage {
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.fillStyle = ctx.strokeStyle = pal.css(s.fore);
-    const lw = Math.max(0, m.lineSize ?? 1);
+    const lw = Math.max(0, ((s.thick ?? 2) & 0x0f) - 1); // sprite thickness - 1: a value of 1 is an invisible outline (hotspots)
     ctx.lineWidth = lw;
     ctx.beginPath();
     if (m.shapeType === "oval") ctx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
@@ -339,7 +358,7 @@ export class Stage {
     else if (m.shapeType === "roundRect" && ctx.roundRect) ctx.roundRect(x, y, w, h, 8);
     else ctx.rect(x, y, w, h);
     if (m.filled && m.shapeType !== "line") ctx.fill();
-    if (lw > 0 && !m.filled || m.shapeType === "line") ctx.stroke();
+    if (lw > 0 && (!m.filled || m.shapeType === "line")) ctx.stroke();
     ctx.restore();
   }
 
@@ -376,14 +395,31 @@ export class Stage {
   }
 
   /** Is stage point (x, y) on an opaque pixel of a matte/bgTransparent bitmap sprite? */
-  hitOpaque(m, s, env, rect, x, y) {
-    if (m.type !== "bitmap" || !m.image || ![INK.MATTE, INK.BG_TRANS, INK.MASK].includes(s.ink)) return true;
+  /** Does stage point (x, y) hit this sprite? Matte-family inks hit only opaque pixels; filmloops hit their sub-sprites. */
+  hitOpaque(m, s, env, rect, x, y, path = "") {
+    if (m.type === "filmloop") {
+      const sub = env.filmloop(path, m);
+      if (!sub) return false;
+      const [l, t, r, b] = m.rect, fw = r - l, fh = b - t;
+      const sx = s.stretch && s.w ? s.w / fw : 1, sy = s.stretch && s.h ? s.h / fh : 1;
+      const lx = (x - (s.x - (fw / 2) * sx)) / sx + l, ly = (y - (s.y - (fh / 2) * sy)) / sy + t;
+      for (let ch = sub.length - 1; ch >= 1; ch--) {
+        const ss = sub[ch];
+        if (!ss || !ss.member || !ss.member[1]) continue;
+        const sm = env.movie.member(ss.member[0] || filmLib(m, env), ss.member[1]);
+        const sr = sm && spriteRect(env.movie, ss, 320, filmLib(m, env));
+        if (sr && lx >= sr[0] && lx < sr[2] && ly >= sr[1] && ly < sr[3] && this.hitOpaque(sm, ss, env, sr, lx, ly, `${path}.${ch}`)) return true;
+      }
+      return false;
+    }
+    if (m.type !== "bitmap" || !m.image || !(MATTE_INKS.has(s.ink) || s.ink === INK.MASK)) return true; // bgTransparent hits by rect
     const v = this.variant(m, s, env);
     const [l, t, r, b] = rect;
     const px = Math.floor((x - l) * m.width / (r - l)), py = Math.floor((y - t) * m.height / (b - t));
     if (!v.alphaCtx) v.alphaCtx = v.canvas.getContext("2d", { willReadFrequently: true });
     return v.alphaCtx.getImageData(px, py, 1, 1).data[3] > 0;
   }
+
 
   snapshot() {
     const c = newCanvas(this.canvas.width, this.canvas.height);

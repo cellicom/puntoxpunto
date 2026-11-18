@@ -1,7 +1,7 @@
 // The playback engine: score state, tempo, cue waits, transitions, sounds, filmloops, videos,
 // Lingo events (Director 6 message hierarchy), puppet sprites, windows (MIAW).
 import { Movie, CastLib, loadJSON, GAME } from "./cast.js";
-import { Stage, Palette, spriteRect } from "./render.js";
+import { Stage, Palette, spriteRect, isScrollText } from "./render.js";
 import { SoundManager } from "./sound.js";
 import { runTransition } from "./transitions.js";
 import { VideoInstance } from "./video.js";
@@ -55,6 +55,7 @@ export class Player {
     this.stopped = false;
     this.extraDelay = 0;
     this.instances = [];
+    this.hidden = new Set();
   }
 
   async init() {
@@ -86,6 +87,7 @@ export class Player {
     this.pendingMovie = null;
     this.jumpFrame = null;
     this.overrides = [];
+    this.hidden = new Set();
     this.puppets = new Set();
     this.puppetBase = [];
     this.lastRecs = [];
@@ -234,6 +236,7 @@ export class Player {
       const cur = this.instances[ch];
       if ((cur ? cur.span : null) !== span) {
         this.overrides[ch] = null;
+        for (const k of this.filmloops.keys()) if (k === String(ch) || k.startsWith(ch + ".")) this.filmloops.delete(k); // a new sprite restarts its filmloop
         if (cur) ended.push([ch, cur]);
         this.instances[ch] = span !== null ? { span, list: this.makeBehaviors(rec, ch) } : null;
         if (span !== null) started.push(ch);
@@ -324,8 +327,16 @@ export class Player {
   sprite(n) {
     const base = this.puppets.has(n) ? this.puppetBase[n] : this.scoreRec(n);
     const ov = this.overrides[n];
-    if (!ov) return base || null;
-    return Object.assign({}, base || EMPTY_SPRITE, ov);
+    if (!ov && !this.hidden.has(n)) return base || null;
+    const out = Object.assign({}, base || EMPTY_SPRITE, ov);
+    if (this.hidden.has(n)) out.visible = false;
+    return out;
+  }
+
+  /** `the visible of sprite` belongs to the channel in Director 6: it survives sprite changes in that channel. */
+  setVisible(n, on) {
+    if (on) this.hidden.delete(n); else this.hidden.add(n);
+    this.dirty = true;
   }
 
   setSprite(n, patch) {
@@ -355,6 +366,27 @@ export class Player {
 
   spriteBounds(n) { return spriteRect(this.movie, this.sprite(n)); }
 
+  /** Lingo `sprite a intersects b`: bounding rects, refined to opaque pixels when both are matte bitmaps (Director). */
+  spritesIntersect(a, b) {
+    const r1 = this.spriteBounds(a), r2 = this.spriteBounds(b);
+    if (!r1 || !r2) return false;
+    const l = Math.max(r1[0], r2[0]), t = Math.max(r1[1], r2[1]), r = Math.min(r1[2], r2[2]), btm = Math.min(r1[3], r2[3]);
+    if (l >= r || t >= btm) return false;
+    const s1 = this.sprite(a), s2 = this.sprite(b);
+    const m1 = this.movie.member(...s1.member), m2 = this.movie.member(...s2.member);
+    if (s1.ink !== 8 || s2.ink !== 8 || m1.type !== "bitmap" || m2.type !== "bitmap" || !m1.image || !m2.image) return true;
+    const env = this.env();
+    const alpha = (m, sp, rect) => {
+      const v = this.stage.variant(m, sp, env);
+      if (!v.alpha) v.alpha = v.canvas.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, v.canvas.width, v.canvas.height);
+      const { width: w, height: h, data } = v.alpha, sx = w / (rect[2] - rect[0]), sy = h / (rect[3] - rect[1]);
+      return (x, y) => data[(Math.floor((y - rect[1]) * sy) * w + Math.floor((x - rect[0]) * sx)) * 4 + 3] > 0;
+    };
+    const o1 = alpha(m1, s1, r1), o2 = alpha(m2, s2, r2);
+    for (let y = t; y < btm; y++) for (let x = l; x < r; x++) if (o1(x, y) && o2(x, y)) return true;
+    return false;
+  }
+
   rectToSprite(n, r) {
     const s = this.sprite(n);
     const m = s ? this.movie.member(...s.member) : null;
@@ -364,8 +396,9 @@ export class Player {
     return { x: r.l, y: r.t, w, h, stretch: true };
   }
 
-  /** Topmost visible sprite at (x, y) (or test only channel `only`). */
-  spriteAt(x, y, only = 0) {
+  /** Topmost visible sprite at (x, y) (or test only channel `only`). activeOnly: skip sprites without scripts,
+   *  which Director's mouse messages pass through (an "active" sprite has a behavior or a member script). */
+  spriteAt(x, y, only = 0, activeOnly = false) {
     if (!this.movie) return 0;
     const env = this.env();
     for (let ch = only || this.channels; ch >= (only || 1); ch--) {
@@ -373,9 +406,10 @@ export class Player {
       if (!s || s.visible === false || !s.member || !s.member[1]) continue;
       const m = this.movie.member(...s.member);
       if (!m || m.type === "script" || m.type === "sound") continue;
+      if (activeOnly && !this.behaviorInstances(ch).length && !(m.script && m.type !== "script") && !this.isEditable(ch)) continue;
       const r = spriteRect(this.movie, s);
       if (!r || x < r[0] || x >= r[2] || y < r[1] || y >= r[3]) continue;
-      if (!this.stage.hitOpaque(m, s, env, r, x, y)) continue;
+      if (!this.stage.hitOpaque(m, s, env, r, x, y, String(ch))) continue;
       return ch;
     }
     return 0;
@@ -385,6 +419,7 @@ export class Player {
   goLingo(frame, movie) {
     if (movie !== VOID && movie !== null && toStr(movie) !== "") {
       const name = toStr(movie).replace(/\\/g, "/").split("/").pop().replace(/\.[^.]*$/, "").toLowerCase();
+      if (this.root.opts.onGoMovie && this.root.opts.onGoMovie(name)) return; // page-level override (minigame picker)
       this.pendingMovie = { name, frame: frame === VOID ? 1 : typeof frame === "number" ? frame : toStr(frame) };
       return;
     }
@@ -436,6 +471,22 @@ export class Player {
   }
 
   // ================================================================ input
+  /** Scroll a scrollable rich text under the pointer (Director's text scrollbar). Returns true if handled. */
+  scrollText(x, y, dy) {
+    if (this.root === this) { const w = this.windows.at(x, y); if (w) return w.player.scrollText(x - w.rect.l, y - w.rect.t, dy); }
+    if (!this.movie) return false;
+    for (let ch = this.channels; ch >= 1; ch--) {
+      const s = this.sprite(ch);
+      const m = s && s.visible !== false && s.member && this.movie.member(...s.member);
+      if (!m || !isScrollText(m) || !s.h || m.height <= s.h) continue;
+      if (x < s.x || x >= s.x + (s.w || m.width) || y < s.y || y >= s.y + s.h) continue;
+      m.scrollTop = Math.max(0, Math.min(m.height - s.h, (m.scrollTop || 0) + dy));
+      this.dirty = true;
+      return true;
+    }
+    return false;
+  }
+
   pointer(type, x, y) {
     if (this.root === this) {
       const w = this.windows.at(x, y);
@@ -447,19 +498,27 @@ export class Player {
     inp.lastEvent = performance.now();
     if (type === "move" || !this.movie) return;
     if (type === "down") {
+      // click on a scrollbar (right 16px of a scrollable text box) pages up/down
+      const s = this.sprite(this.spriteAt(inp.x, inp.y));
+      const m = s && this.movie.member(...s.member);
+      if (m && isScrollText(m) && s.h && m.height > s.h && inp.x >= s.x + (s.w || m.width) - 16) {
+        const thumb = s.y + ((m.scrollTop || 0) / m.height) * s.h;
+        this.scrollText(inp.x, inp.y, inp.y < thumb ? -s.h + 20 : s.h - 20);
+        return;
+      }
       const now = performance.now();
       inp.doubleClick = now - (inp.lastDown || 0) < 400;
       inp.lastDown = now;
       inp.down = true;
       if (this.vm.busy || this.busy) return;
-      const n = this.spriteAt(inp.x, inp.y);
+      const n = this.spriteAt(inp.x, inp.y, 0, true);
       this.clickOn = n;
       if (n && this.isEditable(n)) this.focus = n;
       this.vm.dispatch(this, this.mouseGroups(n), "mouseDown", [], { spriteNum: n });
     } else if (type === "up") {
       inp.down = false;
       if (this.vm.busy || this.busy) return;
-      const n = this.spriteAt(inp.x, inp.y);
+      const n = this.spriteAt(inp.x, inp.y, 0, true);
       this.vm.dispatch(this, this.mouseGroups(n), "mouseUp", [], { spriteNum: n });
     }
   }
@@ -493,6 +552,19 @@ export class Player {
     }
   }
 
+  /** Lingo `the mouseLine`: line of the text field under the pointer (same geometry as Stage.textCanvas), else -1. */
+  mouseLine() {
+    const n = this.spriteAt(this.input.x, this.input.y);
+    const s = n && this.sprite(n);
+    const m = s && this.movie.member(...s.member);
+    if (!m || m.type !== "text") return -1;
+    const r0 = (m.runs && m.runs[0]) || { size: 12 };
+    const lh = r0.height || Math.round(r0.size * 1.2);
+    const pad = (m.border || 0) + (m.gutter || 0);
+    const lines = (m.text || "").split(/\r\n?|\n/).length;
+    return Math.min(lines, Math.max(1, Math.floor((this.input.y - s.y - pad) / lh) + 1));
+  }
+
   // ================================================================ editable fields
   isEditable(n) {
     const s = this.sprite(n);
@@ -524,10 +596,14 @@ export class Player {
 
   checkRollover() {
     if (this.input.x < 0) return;
-    const n = this.spriteAt(this.input.x, this.input.y);
+    const n = this.spriteAt(this.input.x, this.input.y, 0, true);
     // identity = channel + sprite span: a new sprite appearing under a still pointer gets mouseEnter too
     const key = n ? `${n}:${this.instances[n] ? this.instances[n].span : ""}` : "";
-    if (key === this.rolledKey) return;
+    if (key === this.rolledKey) {
+      const now = performance.now();
+      if (n && now - (this.lastWithin || 0) > 100) { this.lastWithin = now; this.vm.dispatch(this, this.mouseGroups(n).slice(0, 2), "mouseWithin", [], { spriteNum: n }); }
+      return;
+    }
     const old = this.rolled;
     this.rolled = n;
     this.rolledKey = key;
@@ -575,7 +651,12 @@ export class Player {
     if (!n) return null;
     let fl = this.filmloops.get(path);
     if (!fl || fl.member !== m) { fl = { member: m, frame: 0, tick: this.tick }; this.filmloops.set(path, fl); }
-    else if (fl.tick !== this.tick) { fl.frame = (fl.frame + 1) % n; fl.tick = this.tick; }
+    else if (fl.tick !== this.tick) {
+      // filmloop flag 0x20 = play once (one-shot animations such as explosions), else loop
+      const once = parseInt((m.specRaw || "").slice(16, 24), 16) & 0x20;
+      fl.frame = once ? Math.min(fl.frame + 1, n - 1) : (fl.frame + 1) % n;
+      fl.tick = this.tick;
+    }
     return m._states[fl.frame].sprites;
   }
 

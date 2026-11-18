@@ -1,0 +1,93 @@
+NOTE LEGALI E LICENZE — Punto per Punto, versione web
+=====================================================
+
+Questo progetto è composto da due parti con titolari e condizioni diverse:
+
+  A. i contenuti del gioco originale "Punto per Punto" (cartella game/ e file originali);
+  B. il codice del motore e gli strumenti di conversione scritti per questo progetto
+     (cartelle engine/ e tools/, file index.html, inspect.html, serve.py).
+
+Questo file NON concede alcun diritto sui contenuti della parte A.
+
+
+A. CONTENUTI DEL GIOCO ORIGINALE
+--------------------------------
+
+"Punto per Punto" (CD-ROM, 1999)
+Copyright 1999, Editoriale Domus S.p.A. — Tutti i diritti riservati.
+
+Dai crediti dell'opera originale:
+
+  "Editoriale Domus S.p.A. è titolare di tutti i diritti esclusivi di utilizzazione
+  economica relativi alle immagini, ai testi e alle musiche contenute nell'opera.
+  È vietata la riproduzione dell'opera, di parti di essa o del software in essa
+  contenuto per scopi diversi dal semplice uso privato.
+  Nessuna parte della pubblicazione può essere riprodotta o trasmessa in qualsiasi
+  forma o mezzo, sia elettronico, meccanico, fotografico o altro, senza il preventivo
+  consenso scritto da parte del proprietario del Copyright."
+
+Hanno realizzato l'opera originale, secondo i crediti: Editoriale Domus Multimedia;
+MOM Interactive Design (realizzazione CD-ROM, grafica, videogiochi, sound design);
+Gomma Animedia (animazione 3D); Edizioni Musicali Good Mood s.r.l. (musiche originali,
+Unity); Push Pull (ricerca effetti sonori); Exmachina, Milano (software).
+
+La cartella game/ contiene immagini, suoni, testi, video e script dell'opera originale,
+convertiti in formati leggibili dal browser senza modificarne il contenuto. Restano di
+proprietà dei rispettivi titolari. Riprodurli, pubblicarli o distribuirli (ad esempio
+su un sito web accessibile a terzi) richiede l'autorizzazione dei titolari dei diritti.
+Chi pubblica questo progetto è responsabile di disporre di tale autorizzazione.
+
+
+B. CODICE DEL MOTORE E STRUMENTI
+--------------------------------
+
+Copyright (c) 2026 [TITOLARE DEL PROGETTO] — Tutti i diritti riservati.
+
+Il motore (lettore dei file Director, interprete del bytecode Lingo, rendering, audio,
+decoder video Cinepak) è un'implementazione scritta da zero. Non contiene codice di
+Macromedia/Adobe Director, di Apple QuickTime o di altri programmi proprietari.
+
+Come documentazione tecnica sul formato dei file Director sono stati consultati due
+progetti open source, senza copiarne il codice sorgente:
+  - ScummVM, motore Director (GPL-2.0-or-later) — https://www.scummvm.org
+  - ProjectorRays, decompilatore Lingo (MPL-2.0) — https://github.com/ProjectorRays/ProjectorRays
+
+Unica eccezione: le tabelle delle palette di sistema (tools/builtin_palettes.json,
+copiato in game/palettes.json) riportano i valori dei colori delle palette standard
+di Apple Macintosh e Microsoft Windows così come pubblicati nel file
+engines/director/graphics-data.h di ScummVM (GPL-2.0-or-later, (c) The ScummVM Team).
+La palette Macintosh è stata verificata anche generandola in modo indipendente.
+
+
+MARCHI
+------
+
+Quattroruote, FIAT, Macromedia, Director, Shockwave, QuickTime, Apple, Macintosh,
+Microsoft, Windows, Google, Squaresoft, Final Fantasy e gli altri nomi di prodotti,
+aziende, giochi e testate citati nel gioco o in questa documentazione sono marchi dei
+rispettivi titolari. Il progetto non è affiliato, sponsorizzato o approvato da nessuno
+di loro. Dai crediti originali: "QuickTime and QuickTime logo are trademarks used under
+license"; "Made with Macromedia is a trademark of Macromedia, Inc."
+
+
+DATI PERSONALI E SERVIZI ESTERNI
+--------------------------------
+
+- La versione web non raccoglie né invia dati. Salvataggi, record e i dati inseriti
+  nel modulo di registrazione del concorso originale restano solo nella memoria del
+  browser (localStorage) del dispositivo usato e si cancellano cancellando i dati del sito.
+- Le funzioni di rete dell'opera originale (invio del punteggio, registrazione al
+  concorso) sono disattivate: mostrano il messaggio di errore di connessione originale.
+- Il concorso e le iniziative citate nel gioco (1999) non sono più attivi.
+- I pulsanti "Cerca indizi" e "Search on web" aprono www.google.com in una nuova scheda
+  al posto degli indirizzi originali, non più esistenti.
+
+
+NESSUNA GARANZIA
+----------------
+
+Il progetto è fornito "così com'è", senza garanzie di alcun tipo, esplicite o implicite.
+Gli autori non sono responsabili per danni derivanti dal suo uso.
+
+Questo documento riassume la provenienza dei materiali e non costituisce una consulenza
+legale.

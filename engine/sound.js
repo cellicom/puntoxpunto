@@ -3,6 +3,14 @@
 // Lingo: puppetSound takes a channel over until released; per-channel volume 0..255; fades.
 import { GAME } from "./cast.js";
 
+/** Sounds are stored gzipped; inflate unless the server already did (Content-Encoding). */
+export async function inflate(response) {
+  const buf = await response.arrayBuffer();
+  const b = new Uint8Array(buf, 0, 2);
+  if (b[0] !== 0x1f || b[1] !== 0x8b) return buf;
+  return new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+}
+
 export class SoundManager {
   constructor() {
     this.ctx = null;
@@ -19,6 +27,8 @@ export class SoundManager {
       this.ctx = new AudioContext();
       this.gain = this.ctx.createGain();
       this.gain.connect(this.ctx.destination);
+      this.analyser = this.ctx.createAnalyser(); // output level meter (debug HUD / tests)
+      this.gain.connect(this.analyser);
     }
     if (this.ctx.state === "suspended") this.ctx.resume();
   }
@@ -54,7 +64,7 @@ export class SoundManager {
 
   load(url) {
     if (!this.buffers.has(url)) {
-      this.buffers.set(url, fetch(url).then(r => r.arrayBuffer()).then(b => this.ctx.decodeAudioData(b)));
+      this.buffers.set(url, fetch(url).then(inflate).then(b => this.ctx.decodeAudioData(b)));
     }
     return this.buffers.get(url);
   }
@@ -87,7 +97,7 @@ export class SoundManager {
   /** sound playFile: external files converted by the extractor to game/files/<name>.wav */
   playFile(ch, path) {
     const name = path.replace(/\\/g, "/").split("/").pop().replace(/\.[^.]*$/, "").toLowerCase();
-    return this.playURL(ch, `${GAME}files/${name}.wav`, false, true);
+    return this.playURL(ch, `${GAME}files/${name}.wav.gz`, false, true);
   }
 
   async playURL(ch, key, loop, puppet) {
@@ -101,6 +111,8 @@ export class SoundManager {
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
     src.loop = loop;
+    // a fade belongs to the sound it was applied to: a new sound starts at the channel volume
+    this.setChannelVolume(ch, this.channelVolume(ch));
     src.connect(this.channelGain(ch));
     src.onended = () => { entry.ended = true; };
     src.start();
@@ -135,6 +147,14 @@ export class SoundManager {
     o.frequency.value = 880; g.gain.value = 0.15;
     o.connect(g); g.connect(this.gain);
     o.start(); o.stop(this.ctx.currentTime + 0.12);
+  }
+
+  /** RMS of what is being played right now, 0..1. */
+  level() {
+    if (!this.analyser) return 0;
+    const a = new Float32Array(this.analyser.fftSize);
+    this.analyser.getFloatTimeDomainData(a);
+    return Math.sqrt(a.reduce((t, x) => t + x * x, 0) / a.length);
   }
 
   setVolume(v) { this.volume = v; if (this.gain) this.gain.gain.value = v; }

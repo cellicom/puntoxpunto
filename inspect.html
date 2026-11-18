@@ -22,7 +22,7 @@
     background-size:16px 16px; background-position:0 0,8px 8px; }
   .card img { max-width:100%; max-height:180px; image-rendering:pixelated; }
   .card pre { margin:6px 0 0; white-space:pre-wrap; font-size:11px; max-height:140px; overflow:auto; color:#bbb; }
-  .card audio { width:100%; margin-top:6px; }
+  .card .play { margin-top:6px; background:var(--chk); color:var(--fg); border:1px solid var(--line); border-radius:4px; padding:4px 8px; cursor:pointer; }
   .small { font-size:11px; color:var(--mut); }
   .warn { color:#ff7a59; }
   table { border-collapse:collapse; font-size:12px; }
@@ -73,7 +73,7 @@ function card(key, m) {
   const base = `game/${cur._name}/`;
   let body = "";
   if (m.file && m.file.endsWith(".png")) body += `<div class="img"><img loading="lazy" src="${base}${m.file}" alt="${esc(m.name || key)}"></div>`;
-  if (m.file && m.file.endsWith(".wav")) body += `<audio controls preload="none" src="${base}${m.file}"></audio>`;
+  if (m.file && m.file.includes(".wav")) body += `<button type="button" class="play" data-src="${base}${m.file}">▶ ascolta</button>`;
   if (m.type === "bitmap") body += `<div class="small">${m.width}×${m.height} · ${m.bpp} bit · reg ${m.regX},${m.regY}${m.palette !== undefined ? " · pal " + m.palette : ""}</div>`;
   if (m.type === "sound") body += `<div class="small">${m.rate} Hz · ${m.bits} bit · ${m.channels} ch · ${m.duration}s</div>`;
   if (m.byteOrderNote) body += `<div class="small warn">${esc(m.byteOrderNote)}</div>`;
@@ -100,6 +100,14 @@ function render() {
   $("#grid").innerHTML = out.join("") || '<p class="small">Nessun membro.</p>';
 }
 
+// sounds are gzipped WAVs: inflate, then play through an <audio> blob
+document.addEventListener("click", async e => {
+  const b = e.target.closest(".play");
+  if (!b) return;
+  const { inflate } = await import("./engine/sound.js");
+  const data = await inflate(await fetch(b.dataset.src));
+  new Audio(URL.createObjectURL(new Blob([data], { type: "audio/wav" }))).play();
+});
 $("#movie").onchange = e => load(e.target.value);
 $("#type").onchange = render;
 $("#q").oninput = render;
