@@ -69,6 +69,7 @@ export class Player {
   // ================================================================ movie loading
   async loadMovie(name, frame = 1) {
     this.busy = true;
+    this.lateClicks = []; // clicks made while the previous movie was busy do not carry over
     if (this.movie) {
       await this.vm.dispatch(this, [this.movieScriptGroup()], "stopMovie");
       await this.endAllSprites();
@@ -133,6 +134,7 @@ export class Player {
     if (videoChanged || this.dirty) this.render();
     if (this.vm.busy) return; // a handler is running (maybe looping with updateStage)
     this.checkRollover();
+    if (this.lateClicks && this.lateClicks.length) { this.pointer(...this.lateClicks.shift()); return; } // one per tick: down, then up
     if (this.pendingMovie) { this.advance(); return; }
     if (this.jumpFrame) { const f = this.jumpFrame; this.jumpFrame = null; this.busy = true; this.enterFrame(f); return; }
     if (this.paused) return;
@@ -512,17 +514,23 @@ export class Player {
       inp.doubleClick = now - (inp.lastDown || 0) < 400;
       inp.lastDown = now;
       inp.down = true;
-      if (this.vm.busy || this.busy) return;
+      if (this.vm.busy || this.busy) return this.lateClick(type);
       const n = this.spriteAt(inp.x, inp.y, 0, true);
       this.clickOn = n;
       if (n && this.isEditable(n)) this.focus = n;
       this.vm.dispatch(this, this.mouseGroups(n), "mouseDown", [], { spriteNum: n });
     } else if (type === "up") {
       inp.down = false;
-      if (this.vm.busy || this.busy) return;
+      if (this.vm.busy || this.busy) return this.lateClick(type);
       const n = this.spriteAt(inp.x, inp.y, 0, true);
       this.vm.dispatch(this, this.mouseGroups(n), "mouseUp", [], { spriteNum: n });
     }
+  }
+
+  /** A click while a frame or handler is still running (slow devices, transitions) runs as soon as it ends. */
+  lateClick(type) {
+    if (!this.lateClicks) this.lateClicks = [];
+    if (this.lateClicks.length < 6) this.lateClicks.push([type, this.input.x, this.input.y]);
   }
 
   key(type, e) {

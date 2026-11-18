@@ -6,6 +6,8 @@
 <title>Punto per Punto</title>
 <style>
   :root { --bg: #000; --fg: #ccc; --acc: #ffcc00; --panel: #1b1b1b; --line: #555; }
+  * { -webkit-tap-highlight-color: transparent; }
+  #kbd { position: fixed; left: 0; top: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; font-size: 16px; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 13px/1.4 system-ui, sans-serif; overflow: hidden; }
   #wrap { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
   #screen { position: relative; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: pointer; }
@@ -47,6 +49,7 @@
 <div id="wrap"><div id="screen"><canvas id="stage" width="640" height="480" aria-label="Punto per Punto"></canvas></div></div>
 <div id="start"><button type="button" data-mode="gioco">CLICCA PER INIZIARE</button><button type="button" data-mode="giochi">SCEGLI MINIGIOCO</button></div>
 <div id="hud" aria-live="off"></div>
+<input id="kbd" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" aria-label="Tastiera">
 <div id="pad" hidden><div class="l" role="group" aria-label="Frecce"></div><div class="r" role="group" aria-label="Azioni"></div></div>
 <script type="module">
 import { Player } from "./engine/player.js";
@@ -129,26 +132,51 @@ const toStage = e => {
   const r = canvas.getBoundingClientRect();
   return [(e.clientX - r.left) * 640 / r.width, (e.clientY - r.top) * 480 / r.height];
 };
-// a finger dragged over a scrolling text scrolls it (the mouse wheel does it below)
-let touchY = null;
+let touchY = null; // a finger dragged over a scrolling text scrolls it (the mouse wheel does it below)
 screen.addEventListener("pointermove", e => {
   const [x, y] = toStage(e);
   if (touchY !== null && player.scrollText(x, y, touchY - y)) touchY = y;
   player.pointer("move", x, y);
 });
 screen.addEventListener("pointerdown", e => {
-  if (e.pointerType === "touch") touchY = toStage(e)[1];
-  player.pointer("move", ...toStage(e)); player.pointer("down", ...toStage(e));
+  const [x, y] = toStage(e);
+  if (e.pointerType === "touch") touchY = y;
+  player.pointer("move", x, y); player.pointer("down", x, y);
 });
-screen.addEventListener("pointerup", () => { touchY = null; });
-screen.addEventListener("contextmenu", e => e.preventDefault()); // long press on phones
-screen.addEventListener("pointerup", e => player.pointer("up", ...toStage(e)));
+screen.addEventListener("pointerup", e => {
+  const [x, y] = toStage(e);
+  touchY = null;
+  if (e.pointerType === "touch") {
+    if (editableAt(x, y)) kbd.focus(); // must happen inside the tap, or phones do not open the keyboard
+    else if (document.activeElement === kbd) kbd.blur();
+  }
+  player.pointer("up", x, y);
+});
 screen.addEventListener("pointerleave", () => player.pointer("move", -1, -1));
+screen.addEventListener("contextmenu", e => e.preventDefault()); // long press on phones
+
+// Phone keyboard for the text fields drawn on the canvas: an invisible input passes the typed keys on.
+const kbd = document.getElementById("kbd");
+function editableAt(x, y) {
+  const w = player.windows.at(x, y);
+  const p = w ? w.player : player;
+  return p.isEditable(p.spriteAt(w ? x - w.rect.l : x, w ? y - w.rect.t : y, 0, true));
+}
+const press = ev => { player.key("down", ev); player.key("up", ev); };
+// one filler character stays in the input, so the phone's backspace has something to delete
+const FILL = " ";
+kbd.value = FILL;
+kbd.addEventListener("input", () => {
+  if (kbd.value.length < FILL.length) press({ key: "Backspace", keyCode: 8 });
+  else for (const c of kbd.value.slice(FILL.length)) press({ key: c, keyCode: c.toUpperCase().charCodeAt(0) });
+  kbd.value = FILL;
+});
 screen.addEventListener("wheel", e => { if (player.scrollText(...toStage(e), Math.sign(e.deltaY) * 40)) e.preventDefault(); }, { passive: false });
 addEventListener("keydown", e => {
   if (debug && e.code === "Space" && e.shiftKey) { player.paused = !player.paused; e.preventDefault(); return; }
   if (debug && e.key === "ArrowRight" && e.shiftKey) { player.enterFrame(Math.min(player.frame + 1, player.states.length)); return; }
-  if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
+  if (e.target === kbd && (e.key.length === 1 || e.keyCode === 229)) return; // letters arrive through the input event
+  if (e.target !== kbd && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) return;
   player.key("down", e);
   if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " ", "Backspace", "Tab"].includes(e.key)) e.preventDefault();
 });
