@@ -8,7 +8,7 @@
   :root { --bg: #000; --fg: #ccc; --acc: #ffcc00; --panel: #1b1b1b; --line: #555; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 13px/1.4 system-ui, sans-serif; overflow: hidden; }
   #wrap { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
-  #screen { position: relative; touch-action: none; user-select: none; cursor: pointer; }
+  #screen { position: relative; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: pointer; }
   #screen canvas { display: block; image-rendering: pixelated; }
   #stage { width: 100%; height: 100%; background: #000; }
   #start { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: #000; z-index: 8; }
@@ -32,6 +32,14 @@
   .giochi button { font: 600 13px/1.2 system-ui, sans-serif; color: var(--acc); background: #111; border: 1px solid #444;
     border-radius: 4px; padding: 10px 6px; cursor: pointer; }
   .giochi .home { grid-column: 1 / -1; justify-self: center; color: #9ab; padding: 10px 24px; }
+  #pad { position: fixed; left: 0; right: 0; bottom: 12px; display: flex; justify-content: space-between; padding: 0 12px; z-index: 7; pointer-events: none; }
+  #pad[hidden] { display: none; }
+  #pad > div { display: grid; gap: 6px; grid-template-columns: repeat(3, 58px); grid-auto-rows: 58px; align-content: end; }
+  #pad .r { grid-template-columns: 76px; }
+  #pad button { pointer-events: auto; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+    border-radius: 50%; border: 1px solid rgba(255,255,255,.45); background: rgba(255,255,255,.16); color: #fff; font: 600 22px/1 system-ui, sans-serif; }
+  #pad .r button { border-radius: 14px; font-size: 13px; height: 76px; }
+  #pad button.on { background: rgba(255,204,0,.45); }
   .giochi button:hover, .giochi button:focus-visible { border-color: var(--acc); outline: none; background: #222; }
 </style>
 </head>
@@ -39,6 +47,7 @@
 <div id="wrap"><div id="screen"><canvas id="stage" width="640" height="480" aria-label="Punto per Punto"></canvas></div></div>
 <div id="start"><button type="button" data-mode="gioco">CLICCA PER INIZIARE</button><button type="button" data-mode="giochi">SCEGLI MINIGIOCO</button></div>
 <div id="hud" aria-live="off"></div>
+<div id="pad" hidden><div class="l" role="group" aria-label="Frecce"></div><div class="r" role="group" aria-label="Azioni"></div></div>
 <script type="module">
 import { Player } from "./engine/player.js";
 import { UI } from "./engine/ui.js";
@@ -65,7 +74,7 @@ const errors = [];
 const player = new Player(canvas, {
   container: screen,
   ui: new UI(screen),
-  onTick: p => { if (debug) p.opts.onFrame(p); },
+  onTick: p => { if (touch) showPad(p.movie && p.movie.name); if (debug) p.opts.onFrame(p); },
   onFrame: p => {
     if (!debug) return;
     const lbl = p.movie.labels.filter(l => l.frame <= p.frame).pop();
@@ -78,6 +87,38 @@ const player = new Player(canvas, {
   },
 });
 player.vm.onError = msg => errors.push(msg);
+
+// Touch screens: on-screen keys for the minigames that read the keyboard (bgOneKey, Windows key codes).
+// Only the real controls from each game's scripts; the cheat combos stay keyboard-only.
+let touch = matchMedia("(any-pointer: coarse)").matches || navigator.maxTouchPoints > 0 || q.has("touch");
+// any finger on the screen switches touch mode on, even where the browser did not say it has a touch screen
+addEventListener("pointerdown", e => { if (e.pointerType === "touch") touch = true; }, { capture: true, passive: true });
+const FIRE = [32, "SPARA"];
+const PAD = { bomba: [37, 39, 38], brain: [38, 40, [67, "FUOCO"]], dark: [37, 38, 40, 39], trasher: [37, 39],
+  virus1: [37, 39, FIRE], virus2: [37, 39, FIRE], virus3: [37, 39, FIRE], xxx: [37, 39], zoo: [37, 39, [38, "SALTA"]] };
+const ARROW = { 38: ["↑", "1 / 2", "su"], 37: ["←", "2 / 1", "sinistra"], 40: ["↓", "2 / 2", "giù"], 39: ["→", "2 / 3", "destra"] };
+const pad = document.getElementById("pad");
+let padFor = null;
+function showPad(name) {
+  if (name === padFor) return;
+  padFor = name;
+  for (const b of pad.querySelectorAll("button")) if (b.classList.contains("on")) b.dispatchEvent(new Event("pointercancel"));
+  pad.querySelectorAll("button").forEach(b => b.remove());
+  pad.hidden = !PAD[name];
+  for (const k of PAD[name] || []) {
+    const [code, label] = Array.isArray(k) ? k : [k];
+    const b = document.createElement("button");
+    b.type = "button";
+    if (label) { b.textContent = label; pad.querySelector(".r").appendChild(b); }
+    else { b.textContent = ARROW[code][0]; b.style.gridArea = ARROW[code][1]; b.setAttribute("aria-label", ARROW[code][2]); pad.querySelector(".l").appendChild(b); }
+    const ev = { keyCode: code, key: code === 32 ? " " : "" };
+    b.addEventListener("pointerdown", e => { e.preventDefault(); b.classList.add("on"); player.key("down", ev); });
+    const up = () => { if (b.classList.contains("on")) { b.classList.remove("on"); player.key("up", ev); } };
+    b.addEventListener("pointerup", up);
+    b.addEventListener("pointercancel", up);
+    b.addEventListener("contextmenu", e => e.preventDefault());
+  }
+}
 if (debug) player.vm.trace = [];
 window.player = player; // console access while debugging
 addEventListener("error", e => errors.push(`${e.message} @${(e.filename || "").split("/").pop()}:${e.lineno}`));
@@ -88,8 +129,19 @@ const toStage = e => {
   const r = canvas.getBoundingClientRect();
   return [(e.clientX - r.left) * 640 / r.width, (e.clientY - r.top) * 480 / r.height];
 };
-screen.addEventListener("pointermove", e => player.pointer("move", ...toStage(e)));
-screen.addEventListener("pointerdown", e => { player.pointer("move", ...toStage(e)); player.pointer("down", ...toStage(e)); });
+// a finger dragged over a scrolling text scrolls it (the mouse wheel does it below)
+let touchY = null;
+screen.addEventListener("pointermove", e => {
+  const [x, y] = toStage(e);
+  if (touchY !== null && player.scrollText(x, y, touchY - y)) touchY = y;
+  player.pointer("move", x, y);
+});
+screen.addEventListener("pointerdown", e => {
+  if (e.pointerType === "touch") touchY = toStage(e)[1];
+  player.pointer("move", ...toStage(e)); player.pointer("down", ...toStage(e));
+});
+screen.addEventListener("pointerup", () => { touchY = null; });
+screen.addEventListener("contextmenu", e => e.preventDefault()); // long press on phones
 screen.addEventListener("pointerup", e => player.pointer("up", ...toStage(e)));
 screen.addEventListener("pointerleave", () => player.pointer("move", -1, -1));
 screen.addEventListener("wheel", e => { if (player.scrollText(...toStage(e), Math.sign(e.deltaY) * 40)) e.preventDefault(); }, { passive: false });
@@ -171,6 +223,9 @@ async function boot() {
   const go = async () => {
     btn.remove();
     player.sound.unlock();
+    // phones: full screen, landscape where the browser allows it (not on iPhone Safari)
+    if (touch && document.documentElement.requestFullscreen) document.documentElement.requestFullscreen()
+      .then(() => window.screen.orientation && window.screen.orientation.lock && window.screen.orientation.lock("landscape")).catch(() => {});
     if (pickerMode) {
       player.opts.onGoMovie = name => {
         if (!chosen || name === chosen) return false;
