@@ -25,7 +25,8 @@ export function buildStates(score) {
 }
 
 const EMPTY_SPRITE = { type: 16, member: [0, 0], ink: 0, x: 0, y: 0, w: 0, h: 0, fore: 255, back: 0, blend: 0 };
-const CURSORS = { "-1": "default", 0: "default", 1: "text", 2: "crosshair", 3: "crosshair", 4: "wait", 200: "none", 254: "help", 280: "pointer", 290: "grab" };
+// project choice: the hand is the default pointer (Director's arrow, -1, maps to it too)
+const CURSORS = { "-1": "pointer", 0: "pointer", 1: "text", 2: "crosshair", 3: "crosshair", 4: "wait", 200: "none", 254: "help", 280: "pointer", 290: "grab" };
 // cast-only files that Lingo may swap in via castLib.fileName (kept ready so the swap is synchronous)
 const CASTS = ["script", "avanti", "caselle", "detectid", "lettere", "quiz", "q_autoit", "q_cineit", "q_gameit", "q_infoit", "q_inteit"];
 

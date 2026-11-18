@@ -8,7 +8,7 @@
   :root { --bg: #000; --fg: #ccc; --acc: #ffcc00; --panel: #1b1b1b; --line: #555; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 13px/1.4 system-ui, sans-serif; overflow: hidden; }
   #wrap { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
-  #screen { position: relative; touch-action: none; user-select: none; }
+  #screen { position: relative; touch-action: none; user-select: none; cursor: pointer; }
   #screen canvas { display: block; image-rendering: pixelated; }
   #stage { width: 100%; height: 100%; background: #000; }
   #start { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: #000; z-index: 8; }
@@ -27,7 +27,7 @@
   .pxp-alert button:focus-visible, .pxp-quit button:focus-visible { outline: 1px dotted #000; outline-offset: -5px; }
   .pxp-quit { position: absolute; inset: 0; background: #000; color: var(--acc); display: flex; flex-direction: column;
     align-items: center; justify-content: center; gap: 16px; z-index: 6; font-size: 16px; }
-  .giochi { position: absolute; inset: 0; z-index: 4; background: rgba(0,0,0,.92); display: grid; align-content: center;
+  .giochi { position: absolute; inset: 0; z-index: 4; background: rgba(0,0,0,.92); display: grid; align-content: safe center; overflow-y: auto;
     grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; padding: 16px; }
   .giochi button { font: 600 13px/1.2 system-ui, sans-serif; color: var(--acc); background: #111; border: 1px solid #444;
     border-radius: 4px; padding: 10px 6px; cursor: pointer; }
@@ -103,20 +103,21 @@ addEventListener("keydown", e => {
 addEventListener("keyup", e => player.key("up", e));
 
 // Start a 1-player game state with the menu's own initvars, then go to a movie (tests, minigame picker).
-async function jumpTo(name) {
+async function jumpTo(name, extra = {}) {
   const init = player.vm.movieHandler(player, "initvars");
   if (init) await player.vm.callHandler(player, init, []);
   const { LList } = player.vm.lib.constructor.types;
   const L = (...a) => new LList(a);
   const g = { gnumplayers: 1, gplayer: 1, gnames: L("PROVA"), gcolors: L("b"), gpoints: L(0), gcredits: L(150), gturno: L(0), gendplayer: L(0), gcurrcolor: "b" };
-  for (const [k, v] of Object.entries(g)) player.vm.setGlobal(k, v);
+  for (const [k, v] of Object.entries({ ...g, ...extra })) player.vm.setGlobal(k, v);
   player.goLingo(1, name + ".dir");
 }
 
 // ?giochi: pick a single minigame to play it without a whole game
-const GIOCHI = [["black", "Black Out"], ["bomba", "Bomba"], ["brain", "Brain Storm"], ["bugs", "Bug Killer"], ["dark", "The Dark Site"],
+const GIOCHI = [["black", "Black Out"], ["bomba", "Bomba"], ["brain", "Brain Storm 1", { gAEnemyShield: 15 }], ["brain", "Brain Storm 2", { gAEnemyShield: 20 }],
+  ["brain", "Brain Storm 3", { gAEnemyShield: 25 }], ["bugs", "Bug Killer"], ["dark", "The Dark Site 1", { glivello: 1 }], ["dark", "The Dark Site 2", { glivello: 2 }], ["dark", "The Dark Site 3", { glivello: 3 }],
   ["eye", "Eyeinvader"], ["goodbad1", "Good & Bad 1"], ["goodbad2", "Good & Bad 2"], ["goodbad3", "Good & Bad 3"], ["handle", "Handle with Care"],
-  ["meteor", "Meteors Interceptor"], ["slot", "Slot"], ["storm", "Magnetic Storm"], ["trasher", "Trasher"], ["v1", "Underhand"],
+  ["meteor", "Meteors Interceptor"], ["slot", "Slot"], ["storm", "Magnetic Storm"], ["trasher", "Trasher"], ["v1", "Underhand 1", { gALivello: 1 }], ["v1", "Underhand 2", { gALivello: 2 }], ["v1", "Underhand 3", { gALivello: 3 }],
   ["virus1", "Virus Troopers"], ["virus2", "Virus Troopers 2"], ["virus3", "Virus Troopers 3"], ["x", "X"], ["xxx", "Warning: Hot"],
   ["zoo", "Tama Bone"], ["email", "Quiz (e-mail)"], ["tunnel", "Tunnel"]];
 let chosen = null; // minigame picked from the list; leaving it brings the list back
@@ -127,7 +128,8 @@ function pickGame() {
   const box = document.createElement("nav");
   box.className = "giochi";
   box.setAttribute("aria-label", "Scegli un minigioco");
-  for (const [id, title] of GIOCHI) {
+  // levels: the board sets these globals from the column (gioco.dir), here they are fixed per entry
+  for (const [id, title, extra] of GIOCHI) {
     const b = document.createElement("button");
     b.type = "button";
     b.textContent = title;
@@ -137,7 +139,7 @@ function pickGame() {
       player.sound.stopAll();
       chosen = id;
       player.paused = false;
-      jumpTo(id);
+      jumpTo(id, extra);
     });
     box.appendChild(b);
   }
